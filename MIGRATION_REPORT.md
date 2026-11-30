@@ -1,6 +1,6 @@
 # Terra Complex Apartment — migrace databáze
 
-**Stav k 30. listopadu 2026, Europe/Prague. Plný rezervační provoz čeká na ověření dat a SMTP.**
+**Stav k 30. listopadu 2026, Europe/Prague. Veřejný web běží v produkci, změny rezervací jsou dočasně pozastavené.**
 
 Ověřený snapshot TiDB byl přenesen do Neon PostgreSQL. Vlastník upřesnil, že jde o soukromé nekomerční využití. Pro tento způsob využití lze zachovat Vercel Hobby. Podmínkou plného vydání zůstává shoda s živým TiDB a funkční bezpečná konfigurace Gmail SMTP. [Produkční URL](https://terracomplexapartment.com/) · [Vercel Fair Use](https://vercel.com/docs/limits/fair-use-guidelines)
 
@@ -9,6 +9,9 @@ Ověřený snapshot TiDB byl přenesen do Neon PostgreSQL. Vlastník upřesnil, 
 - Původní TiDB znovu odmítla úplný export kvůli kvótě. V konzoli je poslední úspěšný snapshot z 30. listopadu ve 04:00 pražského času. Novější zápisy nelze ověřit. Produkční role v Neonu smí číst původní dvě rezervace. Změny rezervací jsou zablokované i v PHP prostřednictvím výchozího režimu pouze pro čtení.
 - Pro Preview je připravené samostatné schéma v téže Neon databázi a samostatná SQL role bez přístupu k produkčním rezervacím. Preview připouští rezervaci jen pro schválenou testovací adresu. Přístupové údaje a oba nové administrátorské přístupy jsou uložené pod účtem Windows ve formátu DPAPI. Produkce a Preview mají různé podpisové klíče.
 - Nová ochrana při povolení zápisů zahrnuje databázový zákaz překrývajících se potvrzených a čekajících termínů a omezení předběžných rezervací podle klientské IP a příjemce. Veřejné stránky lze načíst i bez databáze. Pro soulad s popsaným nekomerčním účelem byl odstraněn údaj o cenové kategorii z metadat a zmínka o ceně v otázce o wellness. Rozložení stránek a e-mailové šablony zůstaly zachovány.
+- Změny aplikace jsou v commitu `78fb506`. Preview na existujícím Vercelu ověřilo PHP, `pdo_pgsql`, kalendář, omezení testovacího příjemce, jednorázové ověření odkazu, odmítnutí překryvu, přihlášení, CSRF, schválení, smazání syntetické rezervace a odhlášení. Produkční replika stejného buildu prošla před přiřazením domény testem všech důležitých veřejných rout a blokace zápisů. [Preview](https://lukas-862acals7-vexx-s-projects.vercel.app) · [První obnovené produkční nasazení](https://vercel.com/vexx-s-projects/lukas/9c41wVJCqdtH1uDwsVV8EySggvV2)
+- V produkci funguje HTTPS, stávající přesměrování z apex domény na `www`, galerie, sitemap, kalendář a čtecí administrace. Ověřilo se přihlášení, odhlášení, blokace rezervačních změn a absence interních výpisů ve veřejných odpovědích. Ve firewallu Vercelu je aktivní schválené pravidlo pro omezení přihlášení, odesílání rezervací a ověřovacích odkazů na 10 odpovídajících požadavků za 60 sekund na IP.
+- Staré aplikační heslo Gmailu z veřejné historie Gitu je pořád platné. Úspěšně prošlo ověřením přihlášení k SMTP. Majitel si přál ponechat stávající heslo. Novému nasazení se tento zveřejněný údaj nepředal a potvrzovací zprávy z Vercelu nebyly odeslány. Pro bezpečné zapnutí SMTP je potřeba nové aplikační heslo ke stejnému Gmail účtu, vložené přímo do secrets projektu. [Aplikační hesla Google](https://support.google.com/accounts/answer/185833)
 
 ## Architektura a změny
 
@@ -69,7 +72,8 @@ TiDB snapshot z 30. listopadu v 04:00 pražského času byl úspěšně obnoven 
 | Uspání a probuzení po běžné neaktivitě | PASS | Konzole zobrazila `SUSPENDED`. První dotaz přes pooled PDO uspěl za 1,58 s, druhý za 0,90 s. Časy zahrnují spuštění lokálního PHP a síť. |
 | Produkční SMTP a skutečné doručení | NOT VERIFIED | Vyžaduje novou produkční SMTP konfiguraci a schválené testovací adresy. |
 | Neon po dlouhodobé archivaci | NOT VERIFIED | Archivaci po měsících nelze ověřit na novém projektu. Automatické odarchivování připojením dokumentuje Neon. |
-| Vercel Preview, jeho logy a PostgreSQL uvnitř funkce | NOT VERIFIED | Původní produkční stránka při kontrole nevrátila veřejnou šablonu pro vizuální srovnání. |
+| Vercel Preview, PostgreSQL uvnitř funkce a správa syntetických rezervací | PASS | Funkční PDO přes pooled Neon TLS, ověřovací a administrační akce přes HTTP, testovací záznamy po kontrole odstraněny. E-maily z Preview se neodeslaly. |
+| Veřejná doména, HTTPS, PHP, kalendář a čtecí administrace | PASS | Skutečný produkční smoke test, včetně ověření blokace zápisů a interních cest. |
 
 ## Neon Free a odhad provozu
 
@@ -98,6 +102,6 @@ Model zahrnuje dobu do uspání. Vyšší velikost compute může spotřebu zvý
 
 ## Hosting, Git a zbývající podmínky
 
-- GitHub `vexxiik/lukas` má výchozí větev `main`. Nastavení potvrdilo propojení Vercel projektu s tímto repozitářem a dashboard označuje `main` jako větev pro produkční push. Aktuální doména je přiřazena k CLI deploymentu z metadat větve `master` a commitu `d9bedc0f2ab25d1dc1e53a9caae2800b4faf262b`, který veřejný Git remote neposkytl. Lokální checkpoint `codex/terra-pre-neon-6746dff` a pracovní větev `codex/neon-postgresql-migration` vycházejí z commitu `6746dff8ecb86b26afc0406fe3019b210357d477`. Finální release commit a produkční push čekají na splnění podmínek. [GitHub](https://github.com/vexxiik/lukas) · [Projekt Vercel](https://vercel.com/vexx-s-projects/lukas)
+- GitHub `vexxiik/lukas` má výchozí a produkční větev `main` propojenou s Vercel projektem. Rozbitý předmigrační deployment byl z CLI, měl metadata větve `master` a commit `d9bedc0f2ab25d1dc1e53a9caae2800b4faf262b`. Lokální checkpoint před úpravami je `codex/terra-pre-neon-6746dff`. Zdrojový kód veřejného vydání je v commitu `78fb506` z pracovní větve `codex/neon-postgresql-migration`. [GitHub](https://github.com/vexxiik/lukas) · [Projekt Vercel](https://vercel.com/vexx-s-projects/lukas)
 - Cílové služby zůstávají Vercel Hobby, Neon Free a stávající Gmail SMTP. GitHub, projekt Vercel, PHP a doména zůstávají součástí stejné infrastruktury. [Vercel Hobby](https://vercel.com/docs/plans/hobby)
 - Plný provoz vyžaduje ověření aktuálních dat z živého TiDB a funkční Gmail SMTP včetně testu doručení. Původní TiDB i izolovaná obnovená instance zůstávají jako body obnovy.
