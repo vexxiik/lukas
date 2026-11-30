@@ -1,10 +1,14 @@
 # Terra Complex Apartment — migrace databáze
 
-**Stav k 30. listopadu 2026, Europe/Prague. Veřejný web běží v produkci, změny rezervací jsou dočasně pozastavené.**
+**Stav k 30. listopadu 2026, Europe/Prague. Produkce běží s otevřenými rezervacemi a Gmail SMTP.**
 
-Ověřený snapshot TiDB byl přenesen do Neon PostgreSQL. Vlastník upřesnil, že jde o soukromé nekomerční využití. Pro tento způsob využití lze zachovat Vercel Hobby. Podmínkou plného vydání zůstává shoda s živým TiDB a funkční bezpečná konfigurace Gmail SMTP. [Produkční URL](https://terracomplexapartment.com/) · [Vercel Fair Use](https://vercel.com/docs/limits/fair-use-guidelines)
+Při dokončení vlastník výslovně schválil otevření rezervací se dvěma záznamy z ověřeného snapshotu a použití stávajícího Gmail aplikačního hesla. TiDB kvůli kvótě stále neposkytuje aktuální export. Možné zápisy po 04:00 pražského času proto zůstávají neověřené. Aplikační heslo bylo uloženo jako citlivá proměnná ve Vercelu. Dřívější zveřejnění hesla v historii Gitu zůstává otevřeným bezpečnostním rizikem.
 
-## Navazující vydání
+V izolovaném Vercel Preview se ověřilo vytvoření rezervace, ověřovací odkaz a schválení. Ve schválené schránce byly potvrzeny všechny tři doručené zprávy, potvrzovací e-mail, notifikace administrátorovi a potvrzení schválení. Testovací rezervace byla odstraněna výhradně z Preview schématu. U produkční databáze byly před vydáním ověřeny dva původní záznamy a následník sekvence `30001`. Aktivována byla databázová ochrana před překryvy, omezení žádostí a příslušná oprávnění. [SMTP Preview](https://vercel.com/vexx-s-projects/lukas/GHsVa4Vqyu86kRAsdLjWWDbw1LBK) · [Produkční build](https://vercel.com/vexx-s-projects/lukas/EJLokJmg1gqnANzsRKX62M7yo8K9)
+
+Ověřený snapshot TiDB byl přenesen do Neon PostgreSQL. Vlastník upřesnil, že jde o soukromé nekomerční využití. Pro tento způsob využití lze zachovat Vercel Hobby. Na vlastní doméně prošla kontrola HTTPS, veřejných stránek, kalendáře, aktivního formuláře a přihlášení a odhlášení administrátora. [Produkční URL](https://terracomplexapartment.com/) · [Vercel Fair Use](https://vercel.com/docs/limits/fair-use-guidelines)
+
+## Předchozí vydání v režimu pouze pro čtení
 
 - Původní TiDB znovu odmítla úplný export kvůli kvótě. V konzoli je poslední úspěšný snapshot z 30. listopadu ve 04:00 pražského času. Novější zápisy nelze ověřit. Produkční role v Neonu smí číst původní dvě rezervace. Změny rezervací jsou zablokované i v PHP prostřednictvím výchozího režimu pouze pro čtení.
 - Pro Preview je připravené samostatné schéma v téže Neon databázi a samostatná SQL role bez přístupu k produkčním rezervacím. Preview připouští rezervaci jen pro schválenou testovací adresu. Přístupové údaje a oba nové administrátorské přístupy jsou uložené pod účtem Windows ve formátu DPAPI. Produkce a Preview mají různé podpisové klíče.
