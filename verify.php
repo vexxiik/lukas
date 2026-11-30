@@ -1,53 +1,48 @@
 <?php
-require_once 'db.php';
+require_once __DIR__ . '/app.php';
+require_once __DIR__ . '/db.php';
+require_once __DIR__ . '/mail.php';
 
+header('Cache-Control: no-store');
+header('Referrer-Policy: no-referrer');
+if ($_SERVER['REQUEST_METHOD'] !== 'GET') {
+    header('Allow: GET');
+    http_response_code(405);
+    exit;
+}
 $token = $_GET['token'] ?? '';
-
-if (empty($token)) {
-    die("Neplatný nebo chybějící token.");
+if (!is_string($token) || !preg_match('/\A[a-f0-9]{32}\z/', $token)) {
+    http_response_code(400);
+    exit('Neplatný nebo chybějící token.');
 }
+requireReservationWrites();
 
-// Find reservation
-$stmt = $pdo->prepare("SELECT * FROM reservations WHERE verification_token = ? AND status = 'unverified'");
-$stmt->execute([$token]);
-$reservation = $stmt->fetch(PDO::FETCH_ASSOC);
-
-if (!$reservation) {
-    die("Neplatný token nebo rezervace již byla potvrzena.");
-}
-
-// Update status to pending and clear token
-$updateStmt = $pdo->prepare("UPDATE reservations SET status = 'pending', verification_token = NULL WHERE id = ?");
-$updateStmt->execute([$reservation['id']]);
-
-// Send admin email
-require 'PHPMailer/src/Exception.php';
-require 'PHPMailer/src/PHPMailer.php';
-require 'PHPMailer/src/SMTP.php';
-
-$mail = new PHPMailer\PHPMailer\PHPMailer(true);
+$stmt = database()->prepare("UPDATE reservations SET status = 'pending', verification_token = NULL
+    WHERE verification_token = ? AND status = 'unverified' RETURNING name, email, phone, start_date, end_date");
 try {
-    $mail->isSMTP();
-    $mail->Host = 'smtp.gmail.com';
-    $mail->SMTPAuth = true;
-    $mail->Username = 'terracomplexap@gmail.com';
-    $mail->Password = 'qyrp uwjj ajjl doza';
-    $mail->SMTPSecure = PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_SMTPS;
-    $mail->Port = 465;
-    $mail->CharSet = 'UTF-8';
+    $stmt->execute([$token]);
+} catch (PDOException $error) {
+    if ($error->getCode() === '23P01') {
+        http_response_code(409);
+        exit('Tento termín už je obsazený. Vyberte prosím jiné datum.');
+    }
+    throw $error;
+}
+$reservation = $stmt->fetch();
+if (!$reservation) {
+    http_response_code(404);
+    exit('Neplatný token nebo rezervace již byla potvrzena.');
+}
 
-    $mail->setFrom('terracomplexap@gmail.com', 'Terra Complex Rezervace');
+try {
+    $mail = reservationMailer('Terra Complex Rezervace');
     $mail->addReplyTo($reservation['email'], $reservation['name']);
-    $mail->addAddress('terracomplexap@gmail.com');
-
-    $mail->isHTML(true);
+    $mail->addAddress(getenv('RESERVATIONS_INBOX') ?: $mail->From);
     $mail->Subject = 'Nová rezervace apartmánu (Terra Complex)';
-
     $mail->Body = "
     <!DOCTYPE html>
     <html lang='cs'>
     <head>
-        <link rel="icon" type="image/svg+xml" href="img/logo.svg">
         <meta charset='UTF-8'>
         <style>
             body { font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; background-color: #f8fafc; margin: 0; padding: 0; }
@@ -98,7 +93,7 @@ try {
             </div>
             <div class='footer'>
                 <p style='margin: 0 0 12px 0;'>Klient právě potvrdil svůj e-mail. Tato žádost čeká na zpracování.</p>
-                <a href='https://terracomplexapartment.com/admin/login.php' class='action-btn'>Přejít do administrace</a>
+                <a href='" . htmlspecialchars(appUrl()) . "/admin/login.php' class='action-btn'>Přejít do administrace</a>
             </div>
         </div>
     </body>
@@ -108,10 +103,7 @@ try {
     $mail->AltBody = "Ověřená žádost o rezervaci\n\nDetaily klienta:\nJméno a příjmení: " . $reservation['name'] . "\nTelefonní číslo: " . $reservation['phone'] . "\nE-mailová adresa: " . $reservation['email'] . "\n\nPožadovaný termín:\nOd: " . $reservation['start_date'] . "\nDo: " . $reservation['end_date'] . "\n\nKlient právě potvrdil svůj e-mail. Tato žádost čeká na zpracování.\nPřejděte do administrace pro schválení nebo zamítnutí rezervace.";
 
     $mail->send();
-} catch (Exception $e) {
+} catch (Throwable $error) {
+    logFailure('verification email failed', $error);
 }
-
-// Redirect to success msg saying "Waiting for admin approval"
-header("Location: index.php?success=1#success-msg");
-exit;
-?>
+header('Location: /index.php?success=1#success-msg', true, 303);

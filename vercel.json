@@ -15,7 +15,18 @@
   ],
   "rewrites": [
     { "source": "/", "destination": "/api/index.php" },
+    { "source": "/admin", "destination": "/api/index.php" },
     { "source": "/(.*\\.php)", "destination": "/api/index.php" },
     { "source": "/admin/(.*)", "destination": "/api/index.php" }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "X-Frame-Options", "value": "DENY" },
+        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" }
+      ]
+    }
   ]
 }

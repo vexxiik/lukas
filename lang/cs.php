@@ -142,7 +142,7 @@ $lang = array(
     'faq2_q' => 'Mohu přijet i s domácím mazlíčkem?',
     'faq2_a' => 'Z důvodu udržení maximálního standardu čistoty pro všechny naše hosty bohužel v apartmánu domácí zvířata neakceptujeme. Děkujeme za pochopení.',
 
-    'faq3_q' => 'Zahrnuje cena vstup do bazénu a wellness?',
+    'faq3_q' => 'Mají hosté přístup do bazénu a wellness?',
     'faq3_a' => 'Ano, využití našeho 20metrového vnitřního vyhřívaného bazénu, sauny a páry v rámci komplexu Terra je pro hosty apartmánu zcela zdarma.',
 
     'faq4_q' => 'Jak je to s parkováním u apartmánu?',

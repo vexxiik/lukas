@@ -1,24 +1,29 @@
 <?php
 require_once 'lang_config.php';
-require_once 'db.php';
-
-// Fetch approved & pending reservations to disable dates in the calendar
-$stmt = $pdo->prepare("SELECT start_date, end_date FROM reservations WHERE status IN ('approved', 'pending')");
-$stmt->execute();
-$reservations = $stmt->fetchAll(PDO::FETCH_ASSOC);
-
-$disabledDates = [];
-foreach ($reservations as $res) {
-    $disabledDates[] = [
-        "from" => $res['start_date'],
-        "to" => $res['end_date']
-    ];
-}
-$disabledDatesJson = json_encode($disabledDates);
 
 $success = isset($_GET['success']) ? $_GET['success'] : false;
-$error = isset($_GET['error']) ? $_GET['error'] : false;
-$current_lang = isset($_SESSION['lang']) && in_array($_SESSION['lang'], $allowed_langs) ? $_SESSION['lang'] : 'cs';
+$error = $_GET['error'] ?? '';
+$bookingUnavailable = [
+    'cs' => 'Rezervační kalendář je dočasně nedostupný. Zkuste to prosím později.',
+    'en' => 'The booking calendar is temporarily unavailable. Please try again later.',
+    'bg' => 'Календарът за резервации временно не е достъпен. Моля, опитайте по-късно.',
+][$current_lang];
+$bookingPaused = [
+    'cs' => 'Nové rezervace jsou dočasně pozastavené.',
+    'en' => 'New reservations are temporarily paused.',
+    'bg' => 'Новите резервации са временно спрени.',
+][$current_lang];
+$bookingEnabled = reservationWritesEnabled();
+$bookingError = match ($error) {
+    'validation_failed' => $lang['form_err_desc'],
+    'unavailable' => $lang['cal_overlap'],
+    'database_error', 'mail_error' => [
+        'cs' => 'Žádost se nepodařilo dokončit. Zkuste to prosím později.',
+        'en' => 'We could not complete your request. Please try again later.',
+        'bg' => 'Заявката не можа да бъде завършена. Моля, опитайте по-късно.',
+    ][$current_lang],
+    default => null,
+};
 
 $base_url = "https://terracomplexapartment.com";
 $current_url = $base_url . "/";
@@ -68,7 +73,6 @@ $og_locale = $og_locale_map[$current_lang] ?? 'cs_CZ';
       ],
       "url": "<?= $base_url ?>",
       "telephone": "+420737921581",
-      "priceRange": "$$",
       "address": {
         "@type": "PostalAddress",
         "streetAddress": "Terra Complex",
@@ -956,7 +960,7 @@ $og_locale = $og_locale_map[$current_lang] ?? 'cs_CZ';
 
                                         <!-- Error Message Container (Hidden by default) -->
                                         <div id="formErrorMsg"
-                                            class="hidden bg-red-50 border-l-4 border-red-500 text-red-700 p-4 mt-6 rounded-lg shadow-sm"
+                                            class="<?= $bookingError ? '' : 'hidden ' ?>bg-red-50 border-l-4 border-red-500 text-red-700 p-4 mt-6 rounded-lg shadow-sm"
                                             role="alert">
                                             <div class="flex items-center">
                                                 <svg class="h-5 w-5 mr-2" fill="none" viewBox="0 0 24 24"
@@ -967,16 +971,19 @@ $og_locale = $og_locale_map[$current_lang] ?? 'cs_CZ';
                                                 </svg>
                                                 <p class="font-bold"><?= $lang['form_err_title'] ?></p>
                                             </div>
-                                            <p id="formErrorText" class="mt-1 text-sm ml-7"><?= $lang['form_err_desc'] ?></p>
+                                            <p id="formErrorText" class="mt-1 text-sm ml-7"><?= htmlspecialchars($bookingError ?? $lang['form_err_desc']) ?></p>
                                         </div>
 
                                         <!-- Submit Button -->
                                         <div class="mt-6 flex justify-end">
-                                            <button type="submit"
+                                            <button id="reservationSubmit" type="submit" disabled
                                                 class="w-full bg-[#0071c2] text-white font-bold py-3.5 px-8 rounded-lg hover:bg-[#005999] transition shadow-md">
                                                 <?= $lang['book_btn_submit'] ?>
                                             </button>
                                         </div>
+                                        <?php if (!$bookingEnabled): ?>
+                                            <p class="mt-3 text-sm text-slate-600" role="status"><?= htmlspecialchars($bookingPaused) ?></p>
+                                        <?php endif; ?>
 
                                     </div>
                                 </div>
@@ -1192,7 +1199,7 @@ $og_locale = $og_locale_map[$current_lang] ?? 'cs_CZ';
     <?php endif; ?>
     <script>
         // Use Flatpickr to handle date selection INLINE
-        const disabledDates = <?= $disabledDatesJson; ?>;
+        let disabledDates = [];
 
         function updateCustomHeader(instance) {
             // Flatpickr natively hides elements when config minDate/etc are in play with 'static'.
@@ -1215,93 +1222,122 @@ $og_locale = $og_locale_map[$current_lang] ?? 'cs_CZ';
             customTitle.innerText = currentMonthTxt + ' ' + currentYearTxt;
         }
 
-        flatpickr("#dateRange", {
-            mode: "range",
-            inline: true,
-            appendTo: document.getElementById('inlineCalendarContainer'),
-            minDate: "today",
-            dateFormat: "Y-m-d",
-            disable: disabledDates,
-            locale: "<?= $current_lang === 'en' ? 'default' : $current_lang ?>",
-            showMonths: 1,
-            monthSelectorType: "static", // static mode to prevent confusing dropdowns
-            onReady: function (selectedDates, dateStr, instance) {
-                // Flatpickr often incorrectly hides the static month selector in some languages.
-                // We will manually inject a powerful title block identical to the admin panel.
-                updateCustomHeader(instance);
-            },
-            onMonthChange: function (selectedDates, dateStr, instance) {
-                updateCustomHeader(instance);
-            },
-            onYearChange: function (selectedDates, dateStr, instance) {
-                updateCustomHeader(instance);
-            },
-            onChange: function (selectedDates, dateStr, instance) {
-                // Update the visual display of selected dates
-                const displayEl = document.getElementById('selected-dates-display');
-                if (selectedDates.length === 2) {
+        function initBookingCalendar() {
+            flatpickr("#dateRange", {
+                mode: "range",
+                inline: true,
+                appendTo: document.getElementById('inlineCalendarContainer'),
+                minDate: "today",
+                dateFormat: "Y-m-d",
+                disable: disabledDates,
+                locale: "<?= $current_lang === 'en' ? 'default' : $current_lang ?>",
+                showMonths: 1,
+                monthSelectorType: "static", // static mode to prevent confusing dropdowns
+                onReady: function (selectedDates, dateStr, instance) {
+                    // Flatpickr often incorrectly hides the static month selector in some languages.
+                    // We will manually inject a powerful title block identical to the admin panel.
+                    updateCustomHeader(instance);
+                },
+                onMonthChange: function (selectedDates, dateStr, instance) {
+                    updateCustomHeader(instance);
+                },
+                onYearChange: function (selectedDates, dateStr, instance) {
+                    updateCustomHeader(instance);
+                },
+                onChange: function (selectedDates, dateStr, instance) {
+                    // Update the visual display of selected dates
+                    const displayEl = document.getElementById('selected-dates-display');
+                    if (selectedDates.length === 2) {
 
-                    // VALIDATION: Check if there are booked dates between selected dates
-                    let isInvalid = false;
-                    for (let n = selectedDates[0].getTime(); n <= selectedDates[1].getTime(); n += 86400000) {
-                        let currDate = new Date(n);
-                        let dateIso = currDate.getFullYear() + "-" +
-                            String(currDate.getMonth() + 1).padStart(2, '0') + "-" +
-                            String(currDate.getDate()).padStart(2, '0');
+                        // VALIDATION: Check if there are booked dates between selected dates
+                        let isInvalid = false;
+                        for (let n = selectedDates[0].getTime(); n <= selectedDates[1].getTime(); n += 86400000) {
+                            let currDate = new Date(n);
+                            let dateIso = currDate.getFullYear() + "-" +
+                                String(currDate.getMonth() + 1).padStart(2, '0') + "-" +
+                                String(currDate.getDate()).padStart(2, '0');
 
-                        let booked = disabledDates.some(range => {
-                            return dateIso >= range.from && dateIso <= range.to;
-                        });
-                        if (booked) {
-                            isInvalid = true;
-                            break;
+                            let booked = disabledDates.some(range => {
+                                return dateIso >= range.from && dateIso <= range.to;
+                            });
+                            if (booked) {
+                                isInvalid = true;
+                                break;
+                            }
                         }
-                    }
 
-                    if (isInvalid) {
-                        alert("<?= addslashes($lang['cal_overlap']) ?>");
-                        instance.clear();
+                        if (isInvalid) {
+                            alert("<?= addslashes($lang['cal_overlap']) ?>");
+                            instance.clear();
+                            displayEl.innerText = "<?= addslashes($lang['cal_not_selected']) ?>";
+                            return;
+                        }
+
+                        const formatOpt = { day: 'numeric', month: 'long', year: 'numeric' };
+                        <?php
+                        $jsLocaleMap = ['cs' => 'cs-CZ', 'en' => 'en-GB', 'bg' => 'bg-BG'];
+                        $jsLocaleStr = $jsLocaleMap[$current_lang] ?? 'cs-CZ';
+                        ?>
+                        const d1 = selectedDates[0].toLocaleDateString('<?= $jsLocaleStr ?>', formatOpt);
+                        const d2 = selectedDates[1].toLocaleDateString('<?= $jsLocaleStr ?>', formatOpt);
+                        displayEl.innerText = `${d1} - ${d2}`;
+                    } else if (selectedDates.length === 1) {
+                        displayEl.innerText = "<?= addslashes($lang['cal_select_end']) ?>";
+                    } else {
                         displayEl.innerText = "<?= addslashes($lang['cal_not_selected']) ?>";
-                        return;
+                    }
+                },
+                onDayCreate: function (dObj, dStr, fp, dayElem) {
+                    // Determine if date is in the past
+                    let today = new Date();
+                    today.setHours(0, 0, 0, 0);
+
+                    if (dayElem.dateObj < today) {
+                        dayElem.classList.add('past-day');
                     }
 
-                    const formatOpt = { day: 'numeric', month: 'long', year: 'numeric' };
-                    <?php
-                    $jsLocaleMap = ['cs' => 'cs-CZ', 'en' => 'en-GB', 'bg' => 'bg-BG'];
-                    $jsLocaleStr = $jsLocaleMap[$current_lang] ?? 'cs-CZ';
-                    ?>
-                    const d1 = selectedDates[0].toLocaleDateString('<?= $jsLocaleStr ?>', formatOpt);
-                    const d2 = selectedDates[1].toLocaleDateString('<?= $jsLocaleStr ?>', formatOpt);
-                    displayEl.innerText = `${d1} - ${d2}`;
-                } else if (selectedDates.length === 1) {
-                    displayEl.innerText = "<?= addslashes($lang['cal_select_end']) ?>";
-                } else {
-                    displayEl.innerText = "<?= addslashes($lang['cal_not_selected']) ?>";
+                    // Check if this specific day is in our disabled array
+                    let dateIso = dayElem.dateObj.getFullYear() + "-" +
+                        String(dayElem.dateObj.getMonth() + 1).padStart(2, '0') + "-" +
+                        String(dayElem.dateObj.getDate()).padStart(2, '0');
+
+                    let isBooked = disabledDates.some(range => {
+                        return dateIso >= range.from && dateIso <= range.to;
+                    });
+
+                    if (isBooked) {
+                        dayElem.classList.add('booked-day');
+                    }
                 }
-            },
-            onDayCreate: function (dObj, dStr, fp, dayElem) {
-                // Determine if date is in the past
-                let today = new Date();
-                today.setHours(0, 0, 0, 0);
+            });
+        }
 
-                if (dayElem.dateObj < today) {
-                    dayElem.classList.add('past-day');
-                }
-
-                // Check if this specific day is in our disabled array
-                let dateIso = dayElem.dateObj.getFullYear() + "-" +
-                    String(dayElem.dateObj.getMonth() + 1).padStart(2, '0') + "-" +
-                    String(dayElem.dateObj.getDate()).padStart(2, '0');
-
-                let isBooked = disabledDates.some(range => {
-                    return dateIso >= range.from && dateIso <= range.to;
-                });
-
-                if (isBooked) {
-                    dayElem.classList.add('booked-day');
-                }
+        const bookingCalendar = document.getElementById('inlineCalendarContainer');
+        async function loadBookingCalendar() {
+            try {
+                const response = await fetch('/availability.php', {signal: AbortSignal.timeout(10000)});
+                if (!response.ok) throw new Error('Calendar unavailable');
+                const dates = await response.json();
+                if (!Array.isArray(dates)) throw new Error('Invalid calendar data');
+                disabledDates = dates;
+                initBookingCalendar();
+                document.getElementById('reservationSubmit').disabled = <?= $bookingEnabled ? 'false' : 'true' ?>;
+            } catch {
+                bookingCalendar.setAttribute('role', 'status');
+                bookingCalendar.textContent = <?= json_encode($bookingUnavailable, JSON_HEX_TAG | JSON_UNESCAPED_UNICODE) ?>;
             }
-        });
+        }
+        if ('IntersectionObserver' in window) {
+            const bookingObserver = new IntersectionObserver(entries => {
+                if (entries.some(entry => entry.isIntersecting)) {
+                    bookingObserver.disconnect();
+                    loadBookingCalendar();
+                }
+            }, {rootMargin: '300px'});
+            bookingObserver.observe(bookingCalendar);
+        } else {
+            loadBookingCalendar();
+        }
 
         // Navbar effect on scroll
         window.addEventListener('scroll', () => {

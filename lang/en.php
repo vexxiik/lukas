@@ -142,7 +142,7 @@ $lang = array(
     'faq2_q' => 'Can I bring my pet?',
     'faq2_a' => 'To maintain the highest standard of cleanliness for all our guests, we unfortunately do not accept pets in the apartment. Thank you for your understanding.',
 
-    'faq3_q' => 'Is access to the pool and wellness included in the price?',
+    'faq3_q' => 'Can guests use the pool and wellness facilities?',
     'faq3_a' => 'Yes, the use of our 20-meter indoor heated pool, sauna, and steam room within the Terra complex is completely free for apartment guests.',
 
     'faq4_q' => 'What about parking at the apartment?',

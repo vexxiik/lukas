@@ -1,8 +1,5 @@
 <?php
 require_once 'lang_config.php';
-require_once 'db.php';
-
-$current_lang = isset($_SESSION['lang']) && in_array($_SESSION['lang'], $allowed_langs) ? $_SESSION['lang'] : 'cs';
 $base_url = "https://terracomplexapartment.com";
 $current_url = $base_url . "/galerie.php";
 $og_locale_map = ['cs' => 'cs_CZ', 'en' => 'en_US', 'bg' => 'bg_BG'];

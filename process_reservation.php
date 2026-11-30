@@ -1,68 +1,55 @@
 <?php
-require_once 'db.php';
+require_once __DIR__ . '/app.php';
+require_once __DIR__ . '/db.php';
+require_once __DIR__ . '/mail.php';
 
-if ($_SERVER["REQUEST_METHOD"] == "POST") {
-    $name = $_POST['name'] ?? '';
-    $phone = $_POST['phone'] ?? '';
-    $email = $_POST['email'] ?? '';
-    $dateRange = $_POST['dateRange'] ?? '';
-    // Guests input removed from frontend
-    $status = 'unverified'; // Status is unverified until they click the email link
-    $token = bin2hex(random_bytes(16)); // Generate verification token
+if ($_SERVER['REQUEST_METHOD'] === 'GET') {
+    header('Location: /index.php');
+    exit;
+}
+sameOriginPost();
+requireReservationWrites();
 
-    // Basic validation
-    if (empty($name) || empty($phone) || empty($email) || empty($dateRange)) {
-        header("Location: index.php?error=validation_failed");
-        exit;
-    }
+$name = $_POST['name'] ?? null;
+$phone = $_POST['phone'] ?? null;
+$email = $_POST['email'] ?? null;
+$dateRange = $_POST['dateRange'] ?? null;
 
-    // Normalize range separator to parse correctly regardless of locale (cs: 'do/až', en: 'to', bg: 'до', defaults: '-')
-    $normalizedDateRange = str_replace(
-        [' to ', ' - ', ' do ', ' až ', ' до '],
-        '|',
-        $dateRange
-    );
-    $dates = explode('|', $normalizedDateRange);
+if (!is_string($name) || trim($name) === '' || strlen($name) > 255 || str_contains($name, "\0") ||
+    !is_string($phone) || trim($phone) === '' || strlen($phone) > 50 || str_contains($phone, "\0") ||
+    !is_string($email) || strlen($email) > 255 || !filter_var($email, FILTER_VALIDATE_EMAIL) ||
+    !is_string($dateRange) || strlen($dateRange) > 60) {
+    header('Location: /index.php?error=validation_failed#booking', true, 303);
+    exit;
+}
+if (getenv('VERCEL_ENV') === 'preview' && strcasecmp($email, getenv('PREVIEW_RECIPIENT') ?: '') !== 0) {
+    http_response_code(403);
+    exit;
+}
 
-    $startDate = $dates[0] ?? null;
-    $endDate = $dates[1] ?? $dates[0]; // If only one day selected, end_date = start_date
+$dates = explode('|', str_replace([' to ', ' - ', ' do ', ' až ', ' до '], '|', $dateRange));
+[$startDate, $endDate] = [$dates[0], $dates[1] ?? $dates[0]];
+$timezone = new DateTimeZone('Europe/Sofia');
+$today = new DateTimeImmutable('today', $timezone);
+$start = DateTimeImmutable::createFromFormat('!Y-m-d', $startDate, $timezone);
+$end = DateTimeImmutable::createFromFormat('!Y-m-d', $endDate, $timezone);
+if (count($dates) > 2 || !$start || !$end || $start->format('Y-m-d') !== $startDate ||
+    $end->format('Y-m-d') !== $endDate || $start < $today || $end < $start) {
+    header('Location: /index.php?error=validation_failed#booking', true, 303);
+    exit;
+}
 
-    // Optional: Check if dates interleave with already approved ones
-    // But since Flatpickr disabled them, it should be mostly fine. Admin can reject later anyway.
-
-    try {
-        $stmt = $pdo->prepare("INSERT INTO reservations (name, email, verification_token, phone, start_date, end_date, status) VALUES (?, ?, ?, ?, ?, ?, 'unverified')");
-        $stmt->execute([$name, $email, $token, $phone, $startDate, $endDate]);
-
-        // --- SEND EMAIL VIA PHPMAILER ---
-        require 'PHPMailer/src/Exception.php';
-        require 'PHPMailer/src/PHPMailer.php';
-        require 'PHPMailer/src/SMTP.php';
-
-        // 1) SEND CONFIRMATION EMAIL TO THE CLIENT
-        $clientMail = new PHPMailer\PHPMailer\PHPMailer(true);
-        try {
-            $clientMail->isSMTP();
-            $clientMail->Host = 'smtp.gmail.com';
-            $clientMail->SMTPAuth = true;
-            $clientMail->Username = 'terracomplexap@gmail.com';
-            $clientMail->Password = 'qyrp uwjj ajjl doza'; // App Password
-            $clientMail->SMTPSecure = PHPMailer\PHPMailer\PHPMailer::ENCRYPTION_SMTPS;
-            $clientMail->Port = 465;
-            $clientMail->CharSet = 'UTF-8';
-
-            $clientMail->setFrom('terracomplexap@gmail.com', 'Terra Complex');
-            $clientMail->addReplyTo('terracomplexap@gmail.com', 'Terra Complex');
-            $clientMail->addAddress($email, $name);
-
-            $clientMail->isHTML(true);
-            $clientMail->Subject = 'Příjetí žádosti o rezervaci | Terra Complex';
-
+$token = bin2hex(random_bytes(16));
+$verificationUrl = appUrl() . '/verify.php?token=' . $token;
+try {
+    $clientMail = reservationMailer('Terra Complex');
+    $clientMail->addReplyTo($clientMail->From, 'Terra Complex');
+    $clientMail->addAddress($email, $name);
+    $clientMail->Subject = 'Příjetí žádosti o rezervaci | Terra Complex';
             $clientMail->Body = "
             <!DOCTYPE html>
             <html lang='cs'>
             <head>
-                <link rel="icon" type="image/svg+xml" href="img/logo.svg">
                 <meta charset='UTF-8'>
                 <style>
                     body { font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; background-color: #f8fafc; color: #334155; margin: 0; padding: 0; }
@@ -90,7 +77,7 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
                         <p>přijali jsme Vaši předběžnou žádost o rezervaci v apartmánu Terra Complex. <strong>Pro odeslání žádosti ke schválení prosím potvrďte svou e-mailovou adresu kliknutím na odkaz níže:</strong></p>
                         
                         <div style='text-align: center; margin: 30px 0;'>
-                            <a href='https://terracomplexapartment.com/verify.php?token=" . urlencode($token) . "' class='btn'>Potvrdit můj e-mail</a>
+                            <a href='" . htmlspecialchars($verificationUrl) . "' class='btn'>Potvrdit můj e-mail</a>
                         </div>
                         
                         <div class='info-box'>
@@ -112,26 +99,62 @@ if ($_SERVER["REQUEST_METHOD"] == "POST") {
             </html>
             ";
 
-            $clientMail->AltBody = "Vážený/á " . $name . ",\n\npřijali jsme Vaši předběžnou žádost o rezervaci v apartmánu Terra Complex. \nPro odeslání žádosti ke schválení prosím potvrďte svou e-mailovou adresu zkopírováním následujícího odkazu do prohlížeče:\n\nhttps://terracomplexapartment.com/verify.php?token=" . urlencode($token) . "\n\nPožadovaný termín rezervace: Od " . $startDate . " Do " . $endDate . "\n\nJakmile e-mail potvrdíte, Vaše žádost bude předána ke schválení administrátorovi.\n\nS přátelským pozdravem,\n\nTým Terra Complex\n\nToto je automatická zpráva, prosím, neodpovídejte na ni.";
+            $clientMail->AltBody = "Vážený/á " . $name . ",\n\npřijali jsme Vaši předběžnou žádost o rezervaci v apartmánu Terra Complex. \nPro odeslání žádosti ke schválení prosím potvrďte svou e-mailovou adresu zkopírováním následujícího odkazu do prohlížeče:\n\n" . $verificationUrl . "\n\nPožadovaný termín rezervace: Od " . $startDate . " Do " . $endDate . "\n\nJakmile e-mail potvrdíte, Vaše žádost bude předána ke schválení administrátorovi.\n\nS přátelským pozdravem,\n\nTým Terra Complex\n\nToto je automatická zpráva, prosím, neodpovídejte na ni.";
 
-            $clientMail->send();
-        } catch (Exception $e) {
-            die("Chyba při odesílání e-mailu: " . $clientMail->ErrorInfo);
+
+    $pdo = database();
+    $rateKey = getenv('APP_SECRET');
+    if (strlen((string) $rateKey) < 32) {
+        throw new RuntimeException('Reservation abuse protection is not configured');
+    }
+    $ip = $_SERVER['REMOTE_ADDR'] ?? '';
+    if (getenv('VERCEL')) {
+        $ip = trim(explode(',', $_SERVER['HTTP_X_VERCEL_FORWARDED_FOR'] ?? $ip, 2)[0]);
+    }
+    $ip = filter_var($ip, FILTER_VALIDATE_IP) ? inet_pton($ip) : 'unknown';
+    $limits = $pdo->prepare("INSERT INTO reservation_request_limits (key, expires_at, attempts)
+        VALUES (?, CURRENT_TIMESTAMP + INTERVAL '1 hour', 1)
+        ON CONFLICT (key) DO UPDATE SET
+            attempts = CASE WHEN reservation_request_limits.expires_at <= CURRENT_TIMESTAMP
+                THEN 1 ELSE reservation_request_limits.attempts + 1 END,
+            expires_at = CASE WHEN reservation_request_limits.expires_at <= CURRENT_TIMESTAMP
+                THEN EXCLUDED.expires_at ELSE reservation_request_limits.expires_at END
+        WHERE reservation_request_limits.expires_at <= CURRENT_TIMESTAMP
+            OR reservation_request_limits.attempts < ?
+        RETURNING attempts");
+    foreach ([
+        [hash_hmac('sha256', 'ip:' . $ip, $rateKey), 8],
+        [hash_hmac('sha256', 'email:' . strtolower($email), $rateKey), 3],
+    ] as [$key, $max]) {
+        $limits->execute([$key, $max]);
+        if ($limits->fetchColumn() === false) {
+            header('Retry-After: 3600');
+            http_response_code(429);
+            exit('Příliš mnoho pokusů. Zkuste to prosím později.');
         }
+    }
+    if (random_int(1, 32) === 1) {
+        $pdo->exec("DELETE FROM reservation_request_limits WHERE expires_at < CURRENT_TIMESTAMP");
+    }
 
-        // Do NOT send the admin notification email yet. It will be sent via verify.php
-
-        // Success - redirect customer to check email
-        header("Location: index.php?success=verify#success-msg");
-        exit;
-    } catch (PDOException $e) {
-        // Error
-        header("Location: index.php?error=database_error#booking");
+    $stmt = $pdo->prepare("INSERT INTO reservations
+        (name, email, verification_token, phone, start_date, end_date, status)
+        SELECT ?, ?, ?, ?, CAST(? AS date), CAST(? AS date), 'unverified'
+        WHERE NOT EXISTS (
+            SELECT 1 FROM reservations WHERE status IN ('approved', 'pending')
+            AND start_date <= CAST(? AS date) AND end_date >= CAST(? AS date)
+        )");
+    $stmt->execute([$name, $email, $token, $phone, $startDate, $endDate, $endDate, $startDate]);
+    if ($stmt->rowCount() !== 1) {
+        header('Location: /index.php?error=unavailable#booking', true, 303);
         exit;
     }
-} else {
-    // If accessed directly without POST
-    header("Location: index.php");
+    $clientMail->send();
+} catch (Throwable $error) {
+    logFailure('reservation submission failed', $error);
+    $reason = $error instanceof PDOException ? 'database_error' : 'mail_error';
+    header('Location: /index.php?error=' . $reason . '#booking', true, 303);
     exit;
 }
-?>
+
+header('Location: /index.php?success=verify#success-msg', true, 303);

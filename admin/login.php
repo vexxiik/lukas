@@ -1,18 +1,20 @@
 <?php
-$error = '';
-if ($_SERVER["REQUEST_METHOD"] == "POST") {
-    $username = trim($_POST['username'] ?? '');
-    $password = trim($_POST['password'] ?? '');
+require_once __DIR__ . '/auth.php';
 
-    // Hardcoded credentials for simplicity as requested
-    if ($username === 'Lukas' && $password === 'L924011s/*') {
-        $token = hash('sha256', 'admin_logged_in_secret_123!');
-        setcookie('admin_auth', $token, time() + 86400 * 30, "/");
-        header("Location: index.php");
+$error = '';
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    sameOriginPost();
+    $username = $_POST['username'] ?? null;
+    $password = $_POST['password'] ?? null;
+    $expectedUsername = getenv('ADMIN_USERNAME') ?: '';
+    $hash = getenv('ADMIN_PASSWORD_HASH') ?: '';
+    $matches = is_string($password) && strlen($password) <= 1024 && password_verify($password, $hash);
+    if ($matches && is_string($username) && hash_equals($expectedUsername, $username)) {
+        adminIssueCookie();
+        header('Location: /admin/index.php', true, 303);
         exit;
-    } else {
-        $error = "Nesprávné uživatelské jméno nebo heslo.";
     }
+    $error = 'Nesprávné uživatelské jméno nebo heslo.';
 }
 ?>
 <!DOCTYPE html>

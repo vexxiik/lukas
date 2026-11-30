@@ -1,14 +1,9 @@
 <?php
-$token = hash('sha256', 'admin_logged_in_secret_123!');
-if (!isset($_COOKIE['admin_auth']) || $_COOKIE['admin_auth'] !== $token) {
-    header("Location: login.php");
-    exit;
-}
+require_once __DIR__ . '/auth.php';
+$csrf = adminCsrf(adminRequireSession());
+require_once dirname(__DIR__) . '/db.php';
 
-require_once __DIR__ . '/../db.php';
-
-// Fetch all reservations
-$stmt = $pdo->query("SELECT * FROM reservations ORDER BY created_at DESC");
+$stmt = database()->query("SELECT * FROM reservations ORDER BY created_at DESC NULLS LAST");
 $reservations = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
 // Helper function to translate status
@@ -43,7 +38,7 @@ foreach ($reservations as $res) {
         'description' => "Tel: {$res['phone']} | Email: {$res['email']}"
     ];
 }
-$eventsJson = json_encode($events);
+$eventsJson = json_encode($events, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_THROW_ON_ERROR);
 ?>
 <!DOCTYPE html>
 <html lang="cs">
@@ -144,15 +139,18 @@ $eventsJson = json_encode($events);
                     </a>
                 </nav>
                 <div class="p-4 border-t border-slate-800 mb-2 md:mb-0">
-                    <a href="logout.php"
-                        class="flex items-center px-4 py-3 text-red-400 hover:text-white hover:bg-red-500/10 rounded-xl transition">
-                        <svg class="w-5 h-5 mr-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
-                                d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1">
-                            </path>
-                        </svg>
-                        Odhlásit se
-                    </a>
+                    <form method="POST" action="/admin/logout.php">
+                        <input type="hidden" name="csrf" value="<?= $csrf ?>">
+                        <button type="submit"
+                            class="flex items-center px-4 py-3 text-red-400 hover:text-white hover:bg-red-500/10 rounded-xl transition">
+                            <svg class="w-5 h-5 mr-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                                    d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1">
+                                </path>
+                            </svg>
+                            Odhlásit se
+                        </button>
+                    </form>
                 </div>
             </div>
         </aside>
@@ -204,7 +202,7 @@ $eventsJson = json_encode($events);
                                         <span <span
                                             class="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider
                                         <?= $res['status'] == 'approved' ? 'bg-teal-100 text-teal-800' : ($res['status'] == 'rejected' ? 'bg-red-100 text-red-800' : 'bg-yellow-100 text-yellow-800') ?>">
-                                            <?= getStatusCzech($res['status']) ?>
+                                            <?= htmlspecialchars((string) getStatusCzech($res['status'])) ?>
                                         </span>
                                     </div>
                                     <div class="text-sm text-slate-500 mb-4 flex items-center">
@@ -220,16 +218,19 @@ $eventsJson = json_encode($events);
 
                                     <div
                                         class="flex items-center justify-end space-x-2 pt-3 border-t border-slate-100/60 mt-auto">
+                                        <?php if (reservationWritesEnabled()): ?>
                                         <?php if ($res['status'] == 'pending'): ?>
                                             <form method="POST" action="manage_reservation.php" class="inline m-0">
-                                                <input type="hidden" name="id" value="<?= $res['id'] ?>">
+                                                <input type="hidden" name="csrf" value="<?= $csrf ?>">
+                                                <input type="hidden" name="id" value="<?= (int) $res['id'] ?>">
                                                 <input type="hidden" name="action" value="approve">
                                                 <button type="submit"
                                                     class="text-teal-700 bg-teal-50 hover:bg-teal-100 px-3 py-1.5 rounded-lg text-sm font-semibold transition"
                                                     title="Schválit">Schválit</button>
                                             </form>
                                             <form method="POST" action="manage_reservation.php" class="inline m-0">
-                                                <input type="hidden" name="id" value="<?= $res['id'] ?>">
+                                                <input type="hidden" name="csrf" value="<?= $csrf ?>">
+                                                <input type="hidden" name="id" value="<?= (int) $res['id'] ?>">
                                                 <input type="hidden" name="action" value="reject">
                                                 <button type="submit"
                                                     class="text-red-700 bg-red-50 hover:bg-red-100 px-3 py-1.5 rounded-lg text-sm font-semibold transition"
@@ -238,7 +239,8 @@ $eventsJson = json_encode($events);
                                         <?php endif; ?>
                                         <form method="POST" action="manage_reservation.php" class="inline m-0 ml-auto"
                                             onsubmit="return confirm('Opravdu smazat?');">
-                                            <input type="hidden" name="id" value="<?= $res['id'] ?>">
+                                            <input type="hidden" name="csrf" value="<?= $csrf ?>">
+                                            <input type="hidden" name="id" value="<?= (int) $res['id'] ?>">
                                             <input type="hidden" name="action" value="delete">
                                             <button type="submit"
                                                 class="text-slate-500 hover:text-slate-800 bg-slate-100 hover:bg-slate-200 p-1.5 rounded-lg transition"
@@ -250,6 +252,7 @@ $eventsJson = json_encode($events);
                                                 </svg>
                                             </button>
                                         </form>
+                                        <?php endif; ?>
                                     </div>
                                 </div>
                             <?php endforeach; ?>
